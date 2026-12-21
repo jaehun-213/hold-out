@@ -2,7 +2,7 @@
 // 설정값: 게임의 모든 숫자는 여기서만 바꾼다.
 // (기획서 16번의 처음 값을 그대로 옮김. 숫자만 고치고 저장하면 된다.)
 // ============================================================
-export const VERSION = 'v8.0';
+export const VERSION = 'v8.1';
 // 이 게임의 공유 링크. 카카오톡 안에서 '크롬으로 열기'를 누르면 이 주소를 기본 브라우저로 연다
 export const SHARE_URL = 'https://claude.ai/artifact/3yFMAhrGpVZvLAPwqSb5Fa';
 // 깃허브 Pages 게임 주소. 구글 로그인은 이 주소에서만 된다(Firebase '승인된 도메인'에 등록한 곳)
