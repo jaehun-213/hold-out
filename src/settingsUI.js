@@ -28,6 +28,7 @@ export function openSettings(fromGame) {
   renderTabs(); renderPane();
   $('setPane').scrollTop = 0;
 }
+export function refreshSettings() { if (open) renderPane(); }
 export function closeSettings() {
   if ($('layoutEd').classList.contains('on')) return;
   open = false;
@@ -37,13 +38,13 @@ export function closeSettings() {
 
 // ---------------- 확인 창 ----------------
 // text 안의 줄바꿈은 그대로. word를 주면 그 글자를 입력해야 "확인"이 눌린다
-export function confirmDlg(text, { word = '', okText = t('ok'), danger = false } = {}) {
+export function confirmDlg(text, { word = '', okText = t('ok'), cancelText = t('cancel'), danger = false } = {}) {
   return new Promise((resolve) => {
     const d = $('dlg'), inp = $('dlgInput');
     $('dlgText').textContent = text;
     $('dlgText').style.whiteSpace = 'pre-line';
     inp.style.display = word ? 'block' : 'none'; inp.value = ''; inp.placeholder = word;
-    $('dlgBtns').innerHTML = `<button data-r="0">${t('cancel')}</button><button data-r="1" class="${danger ? 'acc' : 'acc'}" ${word ? 'disabled' : ''}>${okText}</button>`;
+    $('dlgBtns').innerHTML = `<button data-r="0">${cancelText}</button><button data-r="1" class="${danger ? 'acc' : 'acc'}" ${word ? 'disabled' : ''}>${okText}</button>`;
     const ok = $('dlgBtns').querySelector('[data-r="1"]');
     if (danger) ok.style.background = 'linear-gradient(#ff8a8a,#e53935)';
     inp.oninput = () => { ok.disabled = inp.value.trim() !== word; };
@@ -123,6 +124,7 @@ function items() {
     ];
     case 'lang': return [choice('lang', Object.keys(LANGS).map(k => [k, LANGS[k]['lang.name']]))];
     case 'data': return [
+      accountRow(),
       btn('export', t('s.exportBtn'), doExport, { desc: 1 }),
       { type: 'html', html: `<div class="srow" id="expRow" style="display:none"><textarea class="codebox" id="expCode" readonly></textarea><button id="copyBtn" class="sec">${t('copy')}</button></div>` },
       btn('import', t('s.importBtn'), doImport, { desc: 1 }),
@@ -142,6 +144,12 @@ function items() {
   return [];
 }
 
+// 구글 계정 줄: 로그인했으면 이름과 로그아웃, 아니면 로그인 버튼
+function accountRow() {
+  const a = C.account(), u = a.user;
+  if (u) return btn('account', t('s.logoutBtn'), C.logout, { label2: t('s.account.in', { n: u.name, e: u.email }) });
+  return btn('account', t('s.loginBtn'), C.login, { label2: t('s.account.out') });
+}
 function rowHtml(it) {
   const st = C.st;
   if (it.type === 'html') return it.html;

@@ -1,5 +1,6 @@
 // 시작, 화면 전환, 화면(UI) 그리기
-import { CFG, SHARE_URL } from './config.js';
+import { CFG, SHARE_URL, PLAY_URL } from './config.js';
+import * as Cloud from './cloud.js';
 import * as Save from './save.js';
 import * as Settings from './settings.js';
 import { unlockAudio, setSound, setVolumes, setBackground, sfx } from './audio.js';
@@ -8,7 +9,7 @@ import { CARD_ICONS, SKILL_ICONS, ITEM_ICONS } from './cardIcons.js';
 import { G, Q, applyGraphics, applyOptions, initGame, resize, startRun, stepGame, renderGame, renderLobby, setLobbyCharacter, makeCards, applyCard, screenToAim, stressFill, aliveEnemies, spawnNear } from './game.js';
 import { input, initInput, pollInput, releaseAll, setRotated, adoptPointers, setInputOptions, relayout, layoutNow } from './input.js';
 import { t, setLang, detectLang, applyDom, localizeConfig, survived, num } from './i18n.js';
-import { initSettingsUI, openSettings, closeSettings, settingsOpen, confirmDlg, dragScroll } from './settingsUI.js';
+import { initSettingsUI, openSettings, closeSettings, settingsOpen, confirmDlg, dragScroll, refreshSettings } from './settingsUI.js';
 
 const $ = (id) => document.getElementById(id);
 let save = Save.load();
@@ -84,6 +85,7 @@ function persist() {
   const r = Save.save(save);
   if (r === 'conflict') adoptStored(Save.conflictData);
   else if (r === 'fail') note(t('saveFail'));
+  else if (r === 'ok') cloudDirty();
 }
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -157,8 +159,8 @@ function copyText(text) {
   if (!ok && navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
   return ok;
 }
-function openInBrowser() {
-  const url = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(SHARE_URL);
+function openInBrowser(target = Cloud.hostOk() ? location.href.split('#')[0] : SHARE_URL) {
+  const url = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(target);
   // 게임은 아티팩트 페이지 안 틀(iframe)에서 돌아서, 바깥 페이지 이동이 막힐 수 있다 → 여러 방법을 차례로 시도
   try { window.top.location.href = url; } catch (_) {
     try { const a = document.createElement('a'); a.href = url; a.target = '_top'; document.body.appendChild(a); a.click(); a.remove(); } catch (_) {}
@@ -177,6 +179,150 @@ $('kakaoTip').onclick = async () => {
     setTimeout(openInBrowser, 900);
   } else openInBrowser();
 };
+
+// ---------------- 구글 로그인 + 서버 기록 ----------------
+// 로그인은 선택. 로그인하면 저장할 때마다(1.5초 모아서) 서버에도 올린다. 다른 기기가 먼저 올렸으면 맞춘다.
+const inRun = () => ['play', 'levelup', 'pause', 'dead'].includes(mode);
+const summary = (d) => t('cloudSum', { c: num(d.coins | 0), t: fmt(d.bestTimeSec | 0), n: (d.ownedCharacters || []).length });
+let pushTimer = 0, pushing = false, syncing = false, cloudBusy = null;
+function cloudDirty() {
+  const u = Cloud.currentUser(); if (!u) return;
+  const m = Cloud.getMeta(); if (m.uid !== u.uid) return;   // 아직 이 계정과 맞추기 전
+  if (!m.dirty) { m.dirty = true; Cloud.setMeta(m); }
+  schedulePush();
+}
+function schedulePush(ms = 1500) { clearTimeout(pushTimer); pushTimer = setTimeout(doPush, ms); }
+// 서버 기록을 이 기기 기록으로 받아들인다(rev는 이 기기 것을 이어서)
+function adoptRemote(remote, uid) {
+  const s = Save.migrate(remote.data);
+  s.rev = save.rev | 0;
+  let r = Save.save(s);
+  if (r === 'conflict') { s.rev = Save.conflictData.rev | 0; r = Save.save(s); }
+  save = s;
+  Cloud.setMeta({ uid, ver: remote.ver, dirty: false });
+  if (mode !== 'loading') { rerender(); setLobbyCharacter(save); }
+  note(t('cloudLoaded'));
+}
+async function doPush() {
+  const u = Cloud.currentUser();
+  if (!u || pushing || syncing) return;
+  const m = Cloud.getMeta();
+  if (m.uid !== u.uid || !m.dirty) return;
+  pushing = true;
+  const rev = save.rev;
+  try {
+    const ver = await Cloud.push(save, m.ver);
+    Cloud.setMeta({ uid: u.uid, ver, dirty: save.rev !== rev });
+    if (save.rev !== rev) schedulePush();
+  } catch (e) {
+    pushing = false;
+    if (e.code === 'conflict') { if (!inRun()) cloudSync(); return; }
+    console.warn('push', e);   // 인터넷이 끊겼으면 dirty로 남겨 두고 나중에 다시
+  }
+  pushing = false;
+}
+// 로그인 직후·시작할 때: 서버 기록과 이 기기 기록을 맞춘다
+async function cloudSync() {
+  const u = Cloud.currentUser();
+  if (!u || syncing) return;
+  syncing = true;
+  let needPush = false;
+  try {
+    const remote = await Cloud.pull();
+    const m = Cloud.getMeta();
+    const same = m.uid === u.uid;
+    const has = !!(remote && remote.data && typeof remote.data === 'object');
+    let useRemote;
+    if (!has) useRemote = false;                                  // 서버가 비었으면 이 기기 기록을 올린다
+    else if (same && remote.ver === m.ver) useRemote = false;     // 서버는 그대로 → 바뀐 게 있으면 올림
+    else if (same && !m.dirty) useRemote = true;                  // 다른 기기가 올렸고 여기는 그대로 → 받기
+    else if (!Save.hasProgress(save)) useRemote = true;           // 이 기기에 기록이 없음 → 받기
+    else if (!Save.hasProgress(remote.data)) useRemote = false;
+    else useRemote = await confirmDlg(t('cloudPick', { a: summary(remote.data), b: summary(save) }),
+      { okText: t('cloudUseServer'), cancelText: t('cloudUseLocal') });   // 둘 다 바뀜 → 물어본다
+    if (useRemote) adoptRemote(remote, u.uid);
+    else {
+      needPush = !(same && has && remote.ver === m.ver && !m.dirty);
+      Cloud.setMeta({ uid: u.uid, ver: remote ? remote.ver : 0, dirty: needPush });
+    }
+  } catch (e) {
+    console.warn('sync', e);
+  }
+  syncing = false;
+  if (needPush) await doPush();
+}
+// 카톡·인스타 같은 앱 안 브라우저(구글이 로그인을 막는 곳)
+const IN_APP = IN_KAKAO || /; wv\)|FBAN|FBAV|Instagram|Line\//i.test(navigator.userAgent);
+// 구글 로그인 버튼. 성공하면 true
+async function googleLogin() {
+  if (!Cloud.configured()) { note(t('loginSoon'), 3500); return false; }
+  if (!Cloud.hostOk()) {
+    if (!(await confirmDlg(t('loginHere'), { okText: t('loginOpen') }))) return false;
+    if (IN_KAKAO) openInBrowser(PLAY_URL); else window.open(PLAY_URL, '_blank', 'noopener');
+    return false;
+  }
+  note(t('loginWait'), 2500);
+  try {
+    const u = await Cloud.signIn();
+    note(t('loginOk', { n: u.name }), 2500);
+    await cloudSync();
+    refreshSettings();
+    $('kakaoTip').style.display = 'none';
+    return true;
+  } catch (e) {
+    const c = e.code || '';
+    console.warn('login', c, e);
+    $('note').style.display = 'none';
+    if (c === 'auth/network-request-failed' || !navigator.onLine) note(t('loginNet'), 3500);
+    else if (IN_KAKAO) { if (await confirmDlg(t('loginKakao'), { okText: t('kakaoOpen') })) openInBrowser(); }
+    else if (IN_APP) note(t('kakaoManual'), 6000);
+    else if (c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request' || c === 'auth/user-cancelled') {}
+    else if (c === 'auth/popup-blocked') note(t('loginPopup'), 3500);
+    else note(t('loginFail'), 3500);
+    return false;
+  }
+}
+async function googleLogout() {
+  if (!(await confirmDlg(t('logoutAsk'), { okText: t('s.logoutBtn') }))) return;
+  clearTimeout(pushTimer);
+  if (Cloud.getMeta().dirty) { try { await doPush(); } catch (_) {} }
+  try { await Cloud.signOutNow(); } catch (_) {}
+  Cloud.setMeta({ uid: null, ver: 0, dirty: false });
+  if (IN_KAKAO) $('kakaoTip').style.display = 'block';
+  refreshSettings();
+  note(t('logoutDone'));
+}
+// 앱을 내리거나 탭을 바꾸면 기다리지 않고 바로 올린다. 인터넷이 돌아와도
+document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(pushTimer); doPush(); } });
+window.addEventListener('online', () => schedulePush(500));
+
+// 첫 화면: 구글로 로그인 / 게스트로 플레이 (로그인돼 있으면 "OO 님으로 계속")
+function showTitle() {
+  const u = Cloud.currentUser();
+  $('loadbar').parentElement.style.display = 'none';
+  $('loadmsg').style.display = 'none';
+  $('titleBtns').style.display = 'flex';
+  $('contBtn').style.display = u ? 'block' : 'none';
+  $('gBtn').style.display = u ? 'none' : 'flex';
+  if (u) $('contBtn').textContent = t('contAs', { n: u.name });
+  $('titleNote').textContent = t(u ? 'titleUserNote' : 'titleGuestNote');
+}
+function waitTitle() {
+  return new Promise(res => {
+    const go = (fn) => async () => {
+      if (cloudBusy) return;
+      sfx('click');
+      cloudBusy = fn();
+      const done = await cloudBusy;
+      cloudBusy = null;
+      if (done) res();
+    };
+    $('guestBtn').onclick = go(async () => { tryLandscape(); return true; });
+    $('contBtn').onclick = go(async () => { tryLandscape(); cloudSync(); return true; });
+    // 로그인 창을 띄우는 동안에는 전체 화면을 켜지 않는다(팝업과 부딪힘). 로그인 뒤 "계속" 버튼을 누를 때 켜진다
+    $('gBtn').onclick = go(async () => { if (await googleLogin()) showTitle(); return false; });
+  });
+}
 
 $('wpnBtn').onclick = () => { sfx('click'); shopTab = 'char'; renderShop(); setMode('shop'); };
 // 아이템 칸 → 고르기 창
@@ -627,6 +773,7 @@ async function boot() {
   for (const el of [$('shopGrid'), $('itemPick').querySelector('.pbox'), $('charDetail').querySelector('.pbox')]) dragScroll(el);
   initSettingsUI({
     st, getSave: () => save, setSave: (s) => { save = s; persist(); }, saveSettings, mode: () => mode, note, canVibrate,
+    account: () => ({ user: Cloud.currentUser() }), login: googleLogin, logout: googleLogout,
     onLang: () => { setLang(st.lang); localizeConfig(CFG); applyTexts(); placeHudButtons(); rerender(); },
     onClose: () => { if (mode === 'lobby') renderLobbyUI(); },
     graphicsLevel,
@@ -638,6 +785,7 @@ async function boot() {
   for (const ev of ['contextmenu', 'dblclick', 'gesturestart', 'selectstart']) document.addEventListener(ev, e => { if (!e.target.closest?.('input,textarea')) e.preventDefault(); }, { passive: false });
   document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
   requestAnimationFrame(frame);
+  const cloudReady = Cloud.init().catch(() => null);   // 로그인 상태 확인(그림 불러오기와 동시에)
   try {
     await loadAll(p => { $('loadbar').style.width = Math.round(p * 100) + '%'; $('loadmsg').textContent = t('loading', { p: Math.round(p * 100) }); });
   } catch (e) {
@@ -648,22 +796,18 @@ async function boot() {
   try { navigator.storage?.persist?.().catch(() => {}); } catch (_) {}   // 저장 공간이 모자랄 때 브라우저가 지우지 않게 요청
   applySettings();
   window.__settings = () => st;
-  if (IN_KAKAO) $('kakaoTip').style.display = 'block';
   renderLobbyUI();
-  if (canFullscreen() && !document.fullscreenElement) {
-    // 브라우저는 사용자가 화면을 한 번 눌러야 전체 화면을 허락한다 → 로딩 화면에서 한 번 누르게 한다
-    $('loadbar').parentElement.style.display = 'none';
-    $('loadmsg').textContent = t('tapStart');
-    $('loadmsg').classList.add('tapgo');
-    await new Promise(res => $('loading').addEventListener('click', () => { tryLandscape(); res(); }, { once: true }));
-    $('loadmsg').classList.remove('tapgo');
-  }
+  await cloudReady;
+  window.__persist = persist;
+  window.__game = { G, save: () => save, mode: () => mode, input, spawnNear, Cloud };
+  // 첫 화면(구글로 로그인 / 게스트로 플레이). 버튼을 누르는 터치로 전체 화면도 켠다
+  showTitle();
+  await waitTitle();
+  if (IN_KAKAO && !Cloud.currentUser()) $('kakaoTip').style.display = 'block';
   setMode('lobby');
   // 전체 화면이 풀리면(뒤로 가기 등) 다음 터치 때 다시 켠다
   const refull = e => { if (mode !== 'loading' && !e.target.closest?.('#kakaoTip')) tryLandscape(); };
   document.addEventListener('touchend', refull, true);
   document.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') refull(e); }, true);
-  window.__persist = persist;
-  window.__game = { G, save: () => save, mode: () => mode, input, spawnNear };
 }
 boot();

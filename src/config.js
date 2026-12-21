@@ -2,9 +2,22 @@
 // 설정값: 게임의 모든 숫자는 여기서만 바꾼다.
 // (기획서 16번의 처음 값을 그대로 옮김. 숫자만 고치고 저장하면 된다.)
 // ============================================================
-export const VERSION = 'v7.4';
+export const VERSION = 'v8.0';
 // 이 게임의 공유 링크. 카카오톡 안에서 '크롬으로 열기'를 누르면 이 주소를 기본 브라우저로 연다
 export const SHARE_URL = 'https://claude.ai/artifact/3yFMAhrGpVZvLAPwqSb5Fa';
+// 깃허브 Pages 게임 주소. 구글 로그인은 이 주소에서만 된다(Firebase '승인된 도메인'에 등록한 곳)
+export const PLAY_URL = 'https://jaehun-213.github.io/hold-out/';
+// 구글 로그인이 되는 주소(호스트). Firebase 콘솔 > Authentication > 설정 > 승인된 도메인과 같게
+export const AUTH_HOSTS = ['jaehun-213.github.io', 'localhost', '127.0.0.1'];
+// Firebase 웹 앱 설정(콘솔 > 프로젝트 설정 > 내 앱에서 복사). 공개돼도 되는 값. null이면 로그인 버튼이 '준비 중'
+export const FIREBASE = {
+  apiKey: 'AIzaSyApOf7s8YyKBibp7N-u9tDHIzISMQDeyKg',
+  authDomain: 'hold-out-aee1c.firebaseapp.com',
+  projectId: 'hold-out-aee1c',
+  storageBucket: 'hold-out-aee1c.firebasestorage.app',
+  messagingSenderId: '814959835438',
+  appId: '1:814959835438:web:b24b9fa0f4a928810a62bf',
+};
 // 만든 사람(정보 탭). 인스타 주소는 재훈 님께 받으면 채운다
 export const MAKER = { name: '@daeri.dev', instagram: 'daeri.dev' };
 
