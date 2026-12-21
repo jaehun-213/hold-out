@@ -153,4 +153,5 @@ export default {
   's.loginBtn': 'Sign in', 's.logoutBtn': 'Sign out',
   'logoutAsk': 'Sign out?\nProgress on this device stays, and the server copy is not deleted.',
   'logoutDone': 'Signed out',
+  'paste': 'Paste', 'pasteFail': 'Could not paste. Press and hold the code box to paste',
 };

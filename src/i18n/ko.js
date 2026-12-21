@@ -165,4 +165,5 @@ export default {
   's.loginBtn': '로그인', 's.logoutBtn': '로그아웃',
   'logoutAsk': '로그아웃할까요?\n이 기기의 기록은 그대로 남고, 서버 기록도 지워지지 않아요.',
   'logoutDone': '로그아웃했어요',
+  'paste': '붙여넣기', 'pasteFail': '붙여넣기가 안 됐어요. 코드 칸을 길게 눌러 붙여 넣어 주세요',
 };

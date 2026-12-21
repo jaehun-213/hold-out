@@ -128,7 +128,7 @@ function items() {
       btn('export', t('s.exportBtn'), doExport, { desc: 1 }),
       { type: 'html', html: `<div class="srow" id="expRow" style="display:none"><textarea class="codebox" id="expCode" readonly></textarea><button id="copyBtn" class="sec">${t('copy')}</button></div>` },
       btn('import', t('s.importBtn'), doImport, { desc: 1 }),
-      { type: 'html', html: `<div class="srow"><textarea class="codebox" id="impCode" placeholder="${t('s.importPh')}"></textarea></div>` },
+      { type: 'html', html: `<div class="srow"><textarea class="codebox" id="impCode" ${matchMedia('(pointer: coarse)').matches ? 'inputmode="none"' : ''} placeholder="${t('s.importPh')}"></textarea><button id="pasteBtn" class="sec">${t('paste')}</button></div>` },
       btn('resetSet', t('s.resetSetBtn'), doResetSettings),
       btn('wipe', t('s.wipeBtn'), doWipe, { desc: 1, red: true }),
     ];
@@ -190,6 +190,7 @@ function renderPane() {
   // 버튼
   const fns = Object.fromEntries(list.filter(i => i.type === 'btn').map(i => [i.key, i.fn]));
   pane.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { if (pane.dragged) return; sfx('click'); fns[b.dataset.b](); });
+  if ($('pasteBtn')) $('pasteBtn').onclick = () => { if (pane.dragged) return; sfx('click'); doPaste(); };
   const rs = $('tabReset');
   if (rs) rs.onclick = () => {
     if (pane.dragged) return;
@@ -295,6 +296,14 @@ function doExport() {
     if (!ok) { try { const ta = $('expCode'); ta.focus(); ta.select(); ok = document.execCommand('copy'); } catch (_) {} }
     C.note(ok ? t('copied') : code.slice(0, 24) + '…');
   };
+}
+// 붙여넣기 버튼: 휴대폰은 화면을 90도 돌려 그려서 키보드만 세로로 뜬다 → 코드 칸은 키보드 없이 붙여넣기로
+async function doPaste() {
+  let text = '';
+  try { text = await navigator.clipboard.readText(); } catch (_) {}
+  if (!text) { C.note(t('pasteFail'), 3500); return; }
+  $('impCode').value = text.trim();
+  doImport();
 }
 async function doImport() {
   const s = Save.importCode($('impCode').value);
