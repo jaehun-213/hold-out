@@ -81,7 +81,9 @@ function note(msg, ms = 1800) {
   clearTimeout(note.t); note.t = setTimeout(() => n.style.display = 'none', ms);
 }
 function persist() {
-  if (!Save.save(save)) note(t('saveFail'));
+  const r = Save.save(save);
+  if (r === 'conflict') adoptStored(Save.conflictData);
+  else if (r === 'fail') note(t('saveFail'));
 }
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -123,6 +125,24 @@ function renderLobbyUI() {
   setLobbyCharacter(save);
 }
 $('setBtn').onclick = () => { sfx('click'); openSettings(false); };
+
+// ---------------- 다른 탭과 기록 맞추기 ----------------
+// 같은 링크를 여러 탭(카톡에서 링크를 누를 때마다 새 탭)에서 열면, 예전 탭이 메모리에 든 옛 기록으로
+// 저장해 새 기록을 덮어써 "초기화"처럼 보였다. 저장마다 rev를 올리고, 더 새 기록이 있으면 그것을 따른다.
+function adoptStored(s) {
+  if (!s) return;
+  save = s;
+  if (mode !== 'loading') { rerender(); setLobbyCharacter(save); }
+  note(t('saveSynced'));
+}
+function syncFromStorage() {
+  const raw = Save.peek();
+  if (raw && (raw.rev | 0) > (save.rev | 0)) adoptStored(Save.migrate(raw));
+}
+window.addEventListener('storage', (e) => { if (e.key === Save.KEY || e.key === null) syncFromStorage(); });
+window.addEventListener('focus', syncFromStorage);
+window.addEventListener('pageshow', syncFromStorage);   // 뒤로 가기 캐시에서 되살아난 페이지
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFromStorage(); });
 
 // ---------------- 카카오톡 안에서 열었을 때 ----------------
 // 카카오톡 인앱 브라우저는 크롬과 저장 공간(localStorage)이 따로라서 기록이 서로 안 보인다.
@@ -335,6 +355,7 @@ function finishRun() {
   const base = r.coins + Math.floor(sec * CFG.reward.coinPerSec);   // 한 판 상한 없음(12-10 재훈 님 결정)
   const coins = Math.round(base * r.coinMul);
   const gp = sec * CFG.reward.growthPerSec + r.kills * CFG.reward.growthPerKill + r.level * CFG.reward.growthPerLevel;
+  syncFromStorage();   // 그사이 다른 탭이 저장했으면 그 기록 위에 보상을 더한다
   const isNew = sec > save.bestTimeSec;
   save.coins += coins; save.growthPoints += gp;
   if (isNew) save.bestTimeSec = sec;
@@ -624,6 +645,7 @@ async function boot() {
     return;
   }
   if (!Save.saveOk) note(t('saveOff'));
+  try { navigator.storage?.persist?.().catch(() => {}); } catch (_) {}   // 저장 공간이 모자랄 때 브라우저가 지우지 않게 요청
   applySettings();
   window.__settings = () => st;
   if (IN_KAKAO) $('kakaoTip').style.display = 'block';
@@ -641,6 +663,7 @@ async function boot() {
   const refull = e => { if (mode !== 'loading' && !e.target.closest?.('#kakaoTip')) tryLandscape(); };
   document.addEventListener('touchend', refull, true);
   document.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') refull(e); }, true);
+  window.__persist = persist;
   window.__game = { G, save: () => save, mode: () => mode, input, spawnNear };
 }
 boot();

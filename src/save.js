@@ -16,6 +16,7 @@ export function defaults() {
     ownedSkins: [], equippedSkin: {}, // 5레벨 색 변형 스킨
     graphicsQuality: 'auto',          // auto(첫 판에 자동 결정) / high / low
     screenShake: true,
+    rev: 0,                           // 저장할 때마다 +1. 다른 탭이 더 새 기록을 썼는지 비교용
   };
 }
 
@@ -35,26 +36,60 @@ export function migrate(raw) {
 }
 
 export let saveOk = true;
+// 저장 공간을 읽지 못했으면(막힘·깨짐) true. 이때는 쓰지 않는다: 기본값으로 진짜 기록을 덮어쓰지 않게
+let readFailed = false;
+const BAK = KEY + '_bak';     // 마지막으로 잘 쓴 기록 사본(본 기록이 깨졌을 때 대신 읽음)
 
-export function load() {
-  try {
-    const s = localStorage.getItem(KEY);
-    return migrate(s ? JSON.parse(s) : null);
-  } catch (e) {
-    saveOk = false;
-    return defaults();
-  }
+function parse(s) {
+  if (!s) return null;
+  try { const o = JSON.parse(s); return o && typeof o === 'object' ? o : undefined; } catch (e) { return undefined; }
 }
 
-// 실패해도 게임은 계속. 실패 여부만 돌려준다.
+// 저장 공간의 기록을 그대로 읽는다. 없으면 null, 읽기 실패면 undefined
+export function peek() {
+  let main, bak;
+  try { main = localStorage.getItem(KEY); bak = localStorage.getItem(BAK); } catch (e) { return undefined; }
+  const a = parse(main), b = parse(bak);
+  if (a) return (b && (b.rev | 0) > (a.rev | 0)) ? b : a;
+  if (b) return b;                  // 본 기록이 깨졌으면 사본
+  if (main && a === undefined) return undefined;   // 깨졌는데 사본도 없음 → 지우지 말고 둔다
+  return null;
+}
+
+export function load() {
+  const raw = peek();
+  if (raw === undefined) { readFailed = true; saveOk = false; return defaults(); }
+  readFailed = false;
+  return migrate(raw);
+}
+
+// 결과: 'ok' 저장함 / 'fail' 못 함 / 'conflict' 다른 탭이 더 새 기록을 써 둠(그 기록은 conflictData)
+export let conflictData = null;
 export function save(data) {
+  if (readFailed) {
+    // 처음에 못 읽었으면, 지금은 읽히는지 다시 본다. 여전히 안 되면 쓰지 않는다
+    const raw = peek();
+    if (raw === undefined) { saveOk = false; return 'fail'; }
+    readFailed = false;
+    if (raw && (raw.rev | 0) >= (data.rev | 0) && hasProgress(raw)) { conflictData = migrate(raw); return 'conflict'; }
+  }
+  const cur = peek();
+  if (cur && (cur.rev | 0) > (data.rev | 0)) { conflictData = migrate(cur); return 'conflict'; }
+  data.rev = (data.rev | 0) + 1;
   try {
-    localStorage.setItem(KEY, JSON.stringify(data));
+    const json = JSON.stringify(data);
+    localStorage.setItem(KEY, json);
+    try { localStorage.setItem(BAK, json); } catch (e) {}
     saveOk = true;
   } catch (e) {
+    data.rev--;
     saveOk = false;
   }
-  return saveOk;
+  return saveOk ? 'ok' : 'fail';
+}
+
+export function hasProgress(d) {
+  return !!d && ((d.coins | 0) > 0 || (d.growthPoints | 0) > 0 || (d.bestTimeSec | 0) > 0 || (d.ownedCharacters || []).length > 1);
 }
 
 // 내보내기 코드: "SV1-" + base64(JSON). 압축 없음
@@ -73,7 +108,10 @@ export function importCode(code) {
     return migrate(raw);
   } catch (e) { return null; }
 }
-export function wipe() {
-  try { localStorage.removeItem(KEY); } catch (e) {}
-  return defaults();
+// 전부 지우기: 새 기록을 더 높은 rev로 써서 다른 탭도 지운 기록을 따르게 한다
+export function wipe(prevRev = 0) {
+  const d = defaults();
+  d.rev = prevRev | 0;
+  try { localStorage.removeItem(BAK); } catch (e) {}
+  return d;
 }

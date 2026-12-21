@@ -128,4 +128,5 @@ export default {
   "kakaoCopied": "Save code copied. Paste it in Chrome under Settings › Data › Import progress",
   "kakaoCopyFail": "Could not copy. Copy the code from Settings › Data › Export progress",
   "kakaoManual": "If nothing opens, tap ⋮ at the top right → \"Open in another browser\"",
+  'saveSynced': 'Loaded your newer progress from another tab',
 };

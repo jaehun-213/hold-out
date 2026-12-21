@@ -294,7 +294,7 @@ async function doImport() {
   const fmt = (x) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
   const ok = await confirmDlg(t('importAsk', { c: num(s.coins), g: num(s.growthPoints), n: s.ownedCharacters.length, w: s.ownedWeapons.length, t: fmt(s.bestTimeSec) }));
   if (!ok) return;
-  C.setSave(s); C.note(t('importDone')); $('impCode').value = '';
+  s.rev = C.getSave().rev | 0; C.setSave(s); C.note(t('importDone')); $('impCode').value = '';
 }
 async function doResetSettings() {
   if (!(await confirmDlg(t('resetSetAsk')))) return;
@@ -304,7 +304,7 @@ async function doWipe() {
   if (!(await confirmDlg(t('wipeAsk1'), { danger: true, okText: t('s.wipeBtn') }))) return;
   const w = t('wipeWord');
   if (!(await confirmDlg(t('wipeAsk2', { w }), { word: w, danger: true, okText: t('s.wipeBtn') }))) return;
-  C.setSave(Save.wipe()); C.note(t('wipeDone'));
+  C.setSave(Save.wipe(C.getSave().rev)); C.note(t('wipeDone'));
 }
 
 // ---------------- 버튼 배치 편집 ----------------
