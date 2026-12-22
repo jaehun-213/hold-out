@@ -2,7 +2,7 @@
 // 설정값: 게임의 모든 숫자는 여기서만 바꾼다.
 // (기획서 16번의 처음 값을 그대로 옮김. 숫자만 고치고 저장하면 된다.)
 // ============================================================
-export const VERSION = 'v8.1';
+export const VERSION = 'v9.0';
 // 이 게임의 공유 링크. 카카오톡 안에서 '크롬으로 열기'를 누르면 이 주소를 기본 브라우저로 연다
 export const SHARE_URL = 'https://claude.ai/artifact/3yFMAhrGpVZvLAPwqSb5Fa';
 // 깃허브 Pages 게임 주소. 구글 로그인은 이 주소에서만 된다(Firebase '승인된 도메인'에 등록한 곳)
@@ -153,11 +153,33 @@ export const CFG = {
   twinGap: 0.3,
 
   // ---- 적 (11절) ----
+  // spdCap: 시간이 지나 빨라져도 이 속도(m/초)를 넘지 않음 (플레이어 기본 4)
+  // cap: 동시에 나와 있을 수 있는 최대 수, capPerMin: 등장한 뒤 1분마다 cap 증가
+  //      → 후반에 총잡이·덩치만 화면을 가득 채워 새 적이 못 나오던 문제를 막음
   enemies: {
-    blade:   { model: 'character-zombie', hp: 30,  speed: 2,   reach: 1,   windup: 0.4, dmg: 10, cooldown: 1,   scale: 1,   coins: 1, orbs: 1, weapon: 'sword' },
-    gunner:  { model: 'character-robot',  hp: 25,  speed: 1.8, keepMin: 6, keepMax: 9, windup: 0.5, dmg: 8, cooldown: 2.5, bulletSpeed: 7, scale: 1, coins: 1, orbs: 1, weapon: 'gun' },
-    rusher:  { model: 'character-alien',  hp: 15,  speed: 3.5, reach: 1,   windup: 0.3, dmg: 6,  cooldown: 1,   scale: 0.9, coins: 1, orbs: 1, weapon: 'knife' },
-    brute:   {   model: 'character-male-g', hp: 150, speed: 1.3, reach: 1.5, windup: 0.6, dmg: 25, cooldown: 1.8, scale: 1.4, coins: 5, orbs: 3, weapon: 'axe' },
+    blade:   { model: 'character-zombie', hp: 30,  speed: 2,   spdCap: 3.8, reach: 1,   windup: 0.4, dmg: 10, cooldown: 1,   scale: 1,   coins: 1, orbs: 1, weapon: 'sword',
+      lungeFrom: 210, lunge: 1.6 },            // 3분 30초부터: 앞으로 뛰어들며 베기(m)
+    gunner:  { model: 'character-robot',  hp: 25,  speed: 1.8, spdCap: 3, keepMin: 6, keepMax: 9, windup: 0.5, dmg: 8, cooldown: 2.5, bulletSpeed: 7, scale: 1, coins: 1, orbs: 1, weapon: 'gun',
+      cap: 6, capPerMin: 0.4, leadFrom: 300, lead: 0.5, burstFrom: 390, burst: 3, burstGap: 0.17 },   // 5분부터 갈 곳을 예측해 쏘고, 6분 30초부터 3연발
+    rusher:  { model: 'character-alien',  hp: 15,  speed: 3.5, spdCap: 5.2, reach: 1,   windup: 0.3, dmg: 6,  cooldown: 1,   scale: 0.9, coins: 1, orbs: 1, weapon: 'knife' },
+    brute:   { model: 'character-male-g', hp: 150, speed: 1.3, spdCap: 2.4, reach: 1.5, windup: 0.6, dmg: 25, cooldown: 1.8, scale: 1.4, coins: 5, orbs: 3, weapon: 'axe',
+      cap: 3, capPerMin: 0.5, jumpFrom: 270, jumpMin: 3.5, jumpMax: 9, jumpTime: 0.95, jumpR: 2.1, jumpCd: 5 },   // 4분 30초부터 점프해 내려찍기
+    // 폭탄병: 달려와 붙으면 심지에 불이 붙고 터짐. 쓰러뜨려도 터지며, 폭발은 다른 적도 다침(유인해서 한꺼번에!)
+    bomber:  { model: 'character-alien', tint: 0xff8a30, gear: 'bomb', hp: 18, speed: 3.2, spdCap: 4.8, fuseAt: 1.5, windup: 0.7, dmg: 18, cooldown: 1, danger: 1.6, scale: 1, coins: 1, orbs: 1,
+      blastR: 2.3, deathFuse: 0.45, foeDmg: 70, cap: 6, capPerMin: 1 },
+    // 돌진병: 바닥에 붉은 길을 보여 준 뒤 일직선 돌진. 나무·바위·울타리에 박으면 기절
+    charger: { model: 'character-male-g', tint: 0xf04a40, gear: 'horns', hp: 70, speed: 2.2, spdCap: 3, windup: 0.8, dmg: 18, cooldown: 2.6, danger: 1.2, scale: 1.15, coins: 2, orbs: 2,
+      dashFrom: 8, dashLen: 9, dashSpeed: 13, crashStun: 1.6, crashDmgMul: 2, cap: 3, capPerMin: 0.6 },
+    // 포격병: 멀리서 폭탄 3개를 지금 자리와 갈 자리에 던짐. 바닥 원 안에 서 있지 말 것
+    mortar:  { model: 'character-robot', tint: 0x8a5cff, gear: 'tube', hp: 35, speed: 1.8, spdCap: 2.6, keepMin: 8, keepMax: 11, windup: 0.5, dmg: 15, cooldown: 4, scale: 1.05, coins: 2, orbs: 2,
+      shells: 3, shellR: 1.5, shellDelay: 1.15, cap: 2, capPerMin: 0.5 },
+    // 분열병: 쓰러지면 꼬마 3마리로 갈라짐
+    splitter:{ model: 'character-zombie', tint: 0xff6ac0, hp: 55, speed: 2.1, spdCap: 3.4, reach: 1.1, windup: 0.45, dmg: 12, cooldown: 1.1, scale: 1.25, coins: 2, orbs: 1, weapon: 'sword',
+      split: 3, cap: 5, capPerMin: 1 },
+    mini:    { model: 'character-zombie', tint: 0xff8ad0, hp: 8, speed: 3.4, spdCap: 4.8, reach: 0.7, windup: 0.3, dmg: 5, cooldown: 1, scale: 0.62, coins: 0, orbs: 1, weapon: 'knife' },
+    // 북치기: 주변 적을 빠르게 만듦. 먼저 잡으면 하트가 떨어짐
+    drummer: { model: 'character-alien', tint: 0x3aa0ff, gear: 'drum', hp: 60, speed: 2, spdCap: 2.8, keepMin: 7, keepMax: 10, dmg: 0, cooldown: 1, scale: 1.05, coins: 3, orbs: 2,
+      auraR: 6, auraSpeed: 1.35, heart: true, cap: 1, capPerMin: 0.3 },
   },
   enemyRadius: 0.4,         // 크기 1배일 때 충돌 반지름
   hpBarShow: 2,             // 맞았을 때 체력 막대 보이는 시간
@@ -167,18 +189,36 @@ export const CFG = {
     { t: 45,  w: { blade: 70, gunner: 30 } },
     { t: 90,  w: { blade: 50, gunner: 25, rusher: 25 } },
     { t: 150, w: { blade: 40, gunner: 25, rusher: 25, brute: 10 } },
-    { t: 300, w: { blade: 30, gunner: 25, rusher: 30, brute: 15 } },
-    { t: 420, w: { blade: 20, gunner: 25, rusher: 30, brute: 25 } },
+    { t: 180, w: { blade: 36, gunner: 20, rusher: 22, brute: 8, bomber: 14 } },
+    { t: 240, w: { blade: 30, gunner: 16, rusher: 20, brute: 8, bomber: 14, charger: 12 } },
+    { t: 300, w: { blade: 26, gunner: 14, rusher: 18, brute: 7, bomber: 13, charger: 11, mortar: 11 } },
+    { t: 345, w: { blade: 20, gunner: 12, rusher: 16, brute: 7, bomber: 13, charger: 11, mortar: 9, splitter: 12 } },
+    { t: 390, w: { blade: 18, gunner: 12, rusher: 16, brute: 7, bomber: 13, charger: 11, mortar: 8, splitter: 11, drummer: 4 } },
   ],
+  // 30초마다 오는 무리. from: 이 시각(초)부터 나올 수 있음, w: 섞이는 적, n: 마릿수 배율, around: 사방에서 포위
+  hordes: [
+    { id: 'horde',  from: 0,   n: 1 },                                   // 그때 나오는 적 그대로
+    { id: 'hBomb',  from: 210, n: 0.7, w: { bomber: 1 } },
+    { id: 'hRing',  from: 240, n: 1.3, w: { blade: 1, rusher: 1 }, around: true },
+    { id: 'hCharge',from: 300, n: 0.5, w: { charger: 1 } },
+    { id: 'hMini',  from: 330, n: 1.8, w: { mini: 1 } },
+  ],
+  heart: { heal: 0.15 },     // 하트: 최대 체력의 15% 회복
 
   // ---- 난이도 (12절) ----
   diff: {
-    // v6.1: 12분 버티는 판이 나와서 조정 (기획서 처음 값: hpMul 1.15, dmgMul 1.05, 늦은 가속 없음)
-    // 4분까지는 예전과 비슷하게, 5분부터 급격히 어려워져 6~8분이면 거의 버티기 힘듦
-    startInterval: 1.5, step: 30, intervalMul: 0.9, hpMul: 1.16, dmgMul: 1.08,
-    lateFrom: 300, lateExtra: 2,   // 5분부터는 30초마다 난이도가 1+2 = 3단계씩 오름
-    speedPer: 0.03, speedMax: 1.6,   // 적 이동속도: 단계마다 +3%, 최대 1.6배
-    minInterval: 0.25, maxEnemies: 40, maxEnemyBullets: 40,
+    // v9.0: 후반에 체력·공격력만 불어나 지루하던 것을 바꿈.
+    //   4분까지는 예전과 같고, 그 뒤 체력·피해는 천천히 늘고 대신 속도·공격 시전·새 적으로 어려워짐
+    startInterval: 1.5, step: 30, intervalMul: 0.9,
+    hpMul: 1.16, dmgMul: 1.08, mulUntil: 8,   // 30초 단계가 8번(4분)까지만 곱하기로 늘어남
+    hpLate: 1.08, dmgLate: 1.04,              // 그 뒤 30초마다 체력 x1.08, 피해 x1.04 (예전엔 5분부터 x1.56, x1.26)
+    rageFrom: 420, rageHp: 1.18, rageDmg: 1.08,   // 7분부터는 30초마다 추가로 곱해짐(끝없이 버티지는 못하게)
+    packFrom: 540, packEvery: 120, packMax: 3,    // 9분부터 한 번에 2마리씩, 11분부터 3마리
+    lateFrom: 360, lateExtra: 1,              // 6분부터 적이 나오는 간격이 더 빨리 줄어듦
+    speedPer: 0.03, speedLate: 0.05, speedMax: 2,   // 이동속도: 단계마다 +3%, 4분 뒤 +5% (적마다 spdCap까지)
+    tempoFrom: 210, tempoTo: 510, tempoMin: 0.6, windupMin: 0.26,   // 3분 30초→8분 30초에 공격 예고·쉬는 시간이 60%까지 짧아짐(예고는 최소 0.26초)
+    bulletFast: 1.5,                          // 같은 동안 적 탄 속도는 1.5배까지
+    minInterval: 0.25, maxEnemies: 40, maxEnemyBullets: 60,
     spawnMin: 16, spawnMax: 20,   // 가로 화면 지시서: 화면 밖에서 나타나게 16~20m
     hordeFrom: 180, hordeEvery: 30, hordeMin: 5, hordeMax: 8,
     hordeGrowPerMin: 1, hordeCap: 14,   // 3분 뒤 1분마다 무리 +1마리(최대 14)

@@ -44,7 +44,8 @@ export function loadAll(onProgress) {
 }
 
 // 캐릭터 복제: 뼈대까지 복사하고, 재질은 깜빡임용으로 따로 만든다.
-export function makeCharacter(modelName, skin = false) {
+// tint: 같은 모델로 만든 다른 적을 색으로 구분(예: 분홍 분열병)
+export function makeCharacter(modelName, skin = false, tint = 0) {
   const g = MODELS[modelName];
   const root = skClone(g.scene);
   const mats = [];
@@ -52,6 +53,7 @@ export function makeCharacter(modelName, skin = false) {
     if (o.isMesh && !o.userData.outline) {
       o.material = o.material.clone();
       if (skin && o.material.map) o.material.map = skinTexture(o.material.map);
+      if (tint && o.material.map) o.material.map = tintTexture(o.material.map, tint);
       o.material.emissive = new THREE.Color(0, 0, 0);
       mats.push(o.material);
       o.frustumCulled = false;
@@ -93,5 +95,25 @@ function skinTexture(tex) {
   const t = new THREE.CanvasTexture(c);
   t.flipY = tex.flipY; t.colorSpace = tex.colorSpace; t.magFilter = tex.magFilter; t.minFilter = tex.minFilter;
   skinCache.set(tex, t);
+  return t;
+}
+
+// 색 입히기: 원래 밝기는 살리고 색을 tint 쪽으로 65% 당긴다
+const tintCache = new Map();
+function tintTexture(tex, tint) {
+  const key = tex.uuid + tint;
+  if (tintCache.has(key)) return tintCache.get(key);
+  const img = tex.image, c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+  const d = x.getImageData(0, 0, c.width, c.height), p = d.data, rgb = [tint >> 16 & 255, tint >> 8 & 255, tint & 255];
+  for (let i = 0; i < p.length; i += 4) {
+    const l = 0.35 + 0.75 * (p[i] * 0.3 + p[i + 1] * 0.59 + p[i + 2] * 0.11) / 255;
+    for (let k = 0; k < 3; k++) p[i + k] = p[i + k] * 0.35 + Math.min(255, rgb[k] * l) * 0.65;
+  }
+  x.putImageData(d, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.flipY = tex.flipY; t.colorSpace = tex.colorSpace; t.magFilter = tex.magFilter; t.minFilter = tex.minFilter;
+  tintCache.set(key, t);
   return t;
 }

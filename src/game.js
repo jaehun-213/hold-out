@@ -79,7 +79,8 @@ export function applyOptions(o) {
     const c = CB[G.opt.colorblind] || CB.off, spiky = G.opt.colorblind !== 'off';
     P.playerDisc.material.map.dispose(); P.playerDisc.material.map = discTexture(c.me); P.playerDisc.material.needsUpdate = true;
     P.enemyDisc.material.map.dispose(); P.enemyDisc.material.map = discTexture(c.foe, spiky); P.enemyDisc.material.needsUpdate = true;
-    P.bullet.material.color.setHex(c.bullet); P.ebullet.material.color.setHex(c.ebullet);
+    P.bullet.material.color.setHex(c.bullet);
+    for (const k of ['ebullet', 'hzFill', 'hzRing', 'lane']) P[k].material.color.setHex(c.ebullet);
   }
   const fk = G.opt.reduceFlash ? 0.5 : 1;
   if (P.flash) P.flash.material.opacity = fk;
@@ -240,6 +241,14 @@ function buildPools() {
   const wave = new THREE.TorusGeometry(0.7, 0.09, 4, 12, Math.PI * 0.8); wave.rotateX(-Math.PI / 2); wave.rotateY(Math.PI / 2 - Math.PI * 0.4);
   P.wave = inst(wave, new THREE.MeshBasicMaterial({ color: 0xe8fbff, transparent: true, opacity: 0.85 }), 40);
   P.ebullet = inst(new THREE.SphereGeometry(0.16, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a2a }), CFG.diff.maxEnemyBullets);
+  // 위험 표시: 폭발·점프·포격이 떨어질 자리(테두리 원 + 차오르는 원), 돌진 길, 던진 폭탄
+  const danger = (opacity) => new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity, depthWrite: false });
+  P.hzFill = inst(new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2), danger(0.32), 40); P.hzFill.renderOrder = 2;
+  P.hzRing = inst(new THREE.RingGeometry(0.91, 1, 32).rotateX(-Math.PI / 2), danger(0.95), 40); P.hzRing.renderOrder = 2;
+  P.lane = inst(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5), danger(0.34), 20); P.lane.renderOrder = 2;
+  P.shell = inst(new THREE.SphereGeometry(0.24, 10, 8), toonMat(0x2b2f45), 40);
+  P.aura = inst(new THREE.RingGeometry(0.95, 1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x4aa8ff, transparent: true, opacity: 0.75, depthWrite: false }), 8); P.aura.renderOrder = 2;
+  P.heart = inst(heartGeo(), new THREE.MeshLambertMaterial({ color: 0xff4d6d, emissive: 0x7a1026 }), 20);
   P.orb = inst(new THREE.OctahedronGeometry(0.16), new THREE.MeshLambertMaterial({ color: 0x5fd8ff, emissive: 0x1e6f99 }), 400);
   const coin = new THREE.CylinderGeometry(0.17, 0.17, 0.05, 12); coin.rotateX(Math.PI / 2);
   P.coin = inst(coin, new THREE.MeshLambertMaterial({ color: 0xffcc1a, emissive: 0x7a5200 }), 400);
@@ -288,6 +297,12 @@ function buildPools() {
   // 레벨업 빛 고리
   P.ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.08, 6, 32), new THREE.MeshBasicMaterial({ color: 0x9ff0ff, transparent: true }));
   P.ring.rotation.x = -Math.PI / 2; P.ring.visible = false; G.scene.add(P.ring);
+}
+function heartGeo() {
+  const s = new THREE.Shape();
+  s.moveTo(0, -0.3); s.bezierCurveTo(-0.5, 0.05, -0.3, 0.42, 0, 0.16); s.bezierCurveTo(0.3, 0.42, 0.5, 0.05, 0, -0.3);
+  const g = new THREE.ExtrudeGeometry(s, { depth: 0.12, bevelEnabled: false, curveSegments: 6 }); g.translate(0, 0, -0.06);
+  return g;
 }
 const swingGeoCache = {};
 function swingGeo(range, arc) {
@@ -676,7 +691,7 @@ export function startRun(save, items = []) {
     dmgTaken: 1 - armV('body'),
     items: [...it], feather: it.has('feather'), featherUsed: false,
     pendingLv: it.has('rush') ? CFG.items.rush.startLv - 1 : 0, statOnly: it.has('rush') ? CFG.items.rush.startLv - 1 : 0,
-    spawnT: 1, hordeT: CFG.diff.hordeFrom,
+    spawnT: 1, hordeT: CFG.diff.hordeFrom, lastHorde: '', met: {}, spawnQ: [],
     shake: 0, shakeAmp: 1, vign: 0, shieldT: 0,
   };
   run.hp = run.maxHp;
@@ -685,13 +700,13 @@ export function startRun(save, items = []) {
   buildMap(run);
   // 기존 적·탄·구슬·스킬 정리
   for (const e of enemies) { e.alive = false; e.c.root.visible = false; if (e.fan) e.fan.visible = false; }
-  bullets.length = 0; ebullets.length = 0; pickups.length = 0; parts.length = 0; flashes.length = 0; dmgNums.forEach(d => { d.t = 0; d.el.style.display = 'none'; });
+  bullets.length = 0; ebullets.length = 0; hazards.length = 0; pickups.length = 0; parts.length = 0; flashes.length = 0; dmgNums.forEach(d => { d.t = 0; d.el.style.display = 'none'; });
   clearSkills();
   // 플레이어
   if (player.c) G.scene.remove(player.c.root);
   const c = buildPlayerChar(save, ch.id, wid);
   G.scene.add(c.root);
-  Object.assign(player, { c, x: 0, z: 0, face: 0, inv: 0, atkT: 0.2, aimDir: { x: 0, z: -1 }, moving: false, oneShot: 0,
+  Object.assign(player, { c, x: 0, z: 0, face: 0, inv: 0, atkT: 0.2, aimDir: { x: 0, z: -1 }, moving: false, oneShot: 0, vx: 0, vz: 0,
     squashT: 0, dustT: 0, lungeT: 0, flashT: 0, rollT: 0, rollDir: null, lastMove: null, flaming: false });
   c.cur = '';
   playAnim(c, 'idle');
@@ -711,7 +726,7 @@ function updatePlayer(dt, input) {
   // 이동: 손을 떼면 바로 멈춤(관성 없음)
   const mx = input.move.x, mz = input.move.z;
   const ml = Math.hypot(mx, mz);
-  const wasMoving = player.moving;
+  const wasMoving = player.moving, ox = player.x, oz = player.z;
   player.moving = ml > 0.05 || player.rollT > 0;
   if (player.rollT > 0) {   // 구르기
     const S = CFG.skills.roll, v = S.dist / S.time;
@@ -729,6 +744,7 @@ function updatePlayer(dt, input) {
     player.dustT -= dt;
     if (player.dustT <= 0) { player.dustT = F.dustEvery; dust(player.x, player.z, 2 + (Math.random() < 0.5 ? 1 : 0)); }
   }
+  player.vx = (player.x - ox) / dt; player.vz = (player.z - oz) / dt;   // 적이 갈 곳을 예측할 때 씀
   if (wasMoving !== player.moving) player.squashT = F.squashTime;
   // 조준
   let aiming = input.aiming;
@@ -1001,6 +1017,7 @@ function hurtPlayer(dmg, sx, sz) {
       if (d < 6) { e.x += dx / d * 4; e.z += dz / d * 4; pushOut(e, e.r); e.stunT = 0.6; e.state = 'chase'; if (e.fan) e.fan.visible = false; }
     }
     for (const b of ebullets) b.life = 0;
+    hazards.length = 0;
     shockwave(player.x, player.z, 6, 0.4, 0xfff3a0); pillar(true); sfx('revive');
     G.hooks.toast(t('revived'));
     G.hooks.hud();
@@ -1169,7 +1186,7 @@ function updateSkills(dt) {
     } else t.fireT = Math.min(t.fireT, 0.1);
   }
 }
-function explosion(x, z, r) {
+function explosion(x, z, r, amp = 1.6) {
   shockwave(x, z, r, 0.35, 0xffb347);
   if (flashes.length < 40) flashes.push({ x, y: 0.8, z, t: 0.18, max: 0.18, s: r * 2.2, color: 0xffa040 });
   for (let i = 0; i < 18; i++) {
@@ -1177,7 +1194,7 @@ function explosion(x, z, r) {
     spawnFx({ x: x + Math.sin(a) * 0.5, y: 0.4, z: z + Math.cos(a) * 0.5, vx: Math.sin(a) * sp, vy: rand(1.5, 4), vz: Math.cos(a) * sp, life: 0.55, color: pick([0xff7a1a, 0xffc23a, 0x8a7a70]), scale: rand(1, 1.6), puff: true, grow: 1.3, drag: 2.5 });
   }
   for (let i = 0; i < 10; i++) spawnPart(x, 0.5, z, pick([0x6b4a2e, 0xff7a1a]), 1.2);
-  shake(CFG.fx.shakeBig, 1.6);
+  shake(CFG.fx.shakeBig, amp);
   sfx('boom');
 }
 // 스킬 모양들 (간단한 도형 + 외곽선)
@@ -1197,10 +1214,10 @@ function trapMesh() {
   g.userData.teeth = teeth;
   return g;
 }
-function meteorMark(r) {
+function meteorMark(r) {   // 내 스킬은 파란 원(빨간 원은 적의 위험 표시)
   const g = new THREE.Group();
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 36).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.25, depthWrite: false }));
-  const ring = new THREE.Mesh(new THREE.RingGeometry(r * 0.93, r, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.9, depthWrite: false }));
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 36).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x2fa8ff, transparent: true, opacity: 0.25, depthWrite: false }));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(r * 0.93, r, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x2fa8ff, transparent: true, opacity: 0.9, depthWrite: false }));
   g.add(disc, ring); g.renderOrder = 2;
   g.material = disc.material;   // 깜빡임용
   return g;
@@ -1232,6 +1249,7 @@ function turretMesh() {
 const enemies = [];
 let enemyId = 0;
 export function aliveEnemies() { let n = 0; for (const e of enemies) if (e.alive) n++; return n; }
+function countType(type) { let n = 0; for (const e of enemies) if (e.alive && !e.dying && e.type === type) n++; return n; }
 
 function nearestEnemy(x, z, maxD) {
   let best = null, bd = maxD;
@@ -1251,26 +1269,55 @@ function fanMesh(outer) {
   return m;
 }
 
+// 새 적의 장식(폭탄, 뿔, 포신, 북): 코드로 만든 도형을 뼈대에 붙임
+function attachGear(c, kind) {
+  const bones = {}; c.root.traverse(o => { if (o.name) bones[o.name] = o; });
+  const g = new THREE.Group(), add = (geo, col, x, y, z) => { const m = new THREE.Mesh(geo, toonMat(col)); m.position.set(x, y, z); g.add(m); return m; };
+  let bone = 'torso';
+  if (kind === 'bomb') {          // 머리 위에 인 큰 폭탄 + 심지
+    bone = 'head';
+    add(new THREE.SphereGeometry(0.2, 14, 10), 0x2b2f45, 0, 0.5, 0);
+    add(new THREE.CylinderGeometry(0.06, 0.06, 0.06, 8), 0x8d96a6, 0, 0.7, 0);
+    add(new THREE.CylinderGeometry(0.015, 0.015, 0.1, 5), 0xe8c487, 0, 0.77, 0);
+    add(new THREE.IcosahedronGeometry(0.045, 0), 0xffb020, 0, 0.84, 0);
+  } else if (kind === 'horns') {  // 뿔 투구
+    bone = 'head';
+    const dome = add(new THREE.SphereGeometry(1, 14, 7, 0, Math.PI * 2, 0, Math.PI / 2), 0x6b7280, 0, 0.26, 0); dome.scale.set(0.25, 0.14, 0.2);
+    for (const s of [-1, 1]) { const h = add(new THREE.ConeGeometry(0.065, 0.3, 7), 0xfff1c9, s * 0.25, 0.4, 0.1); h.rotation.set(0.6, 0, -s * 0.6); }
+  } else if (kind === 'tube') {   // 등에 멘 포신
+    const b = add(new THREE.CylinderGeometry(0.11, 0.09, 0.5, 10), 0x4a3b7a, 0.06, 0.28, -0.2); b.rotation.x = -0.35;
+    const r = add(new THREE.CylinderGeometry(0.135, 0.135, 0.07, 10), 0xffb020, 0.06, 0.5, -0.28); r.rotation.x = -0.35;
+  } else if (kind === 'drum') {   // 배에 멘 북
+    const d = add(new THREE.CylinderGeometry(0.2, 0.2, 0.2, 14), 0xe53935, 0, 0.04, 0.28); d.rotation.x = 0.5;
+    const t = add(new THREE.CylinderGeometry(0.205, 0.205, 0.03, 14), 0xfff1c9, 0, 0.135, 0.33); t.rotation.x = 0.5;
+  }
+  addOutlines(g, 0.02);
+  (bones[bone] || c.root).add(g);
+}
+
 function spawnEnemy(type, x, z, mul) {
+  const run = G.run;
+  if (!run.met[type]) { run.met[type] = true; if (CFG.enemies[type].tint && type !== 'mini') { G.hooks.toast(t('foe.' + type)); run.toastHold = run.t + 1.6; } }
   const cfg = CFG.enemies[type];
   let e = enemies.find(e => !e.alive && e.type === type);
   if (!e) {
-    const c = makeCharacter(cfg.model);
+    const c = makeCharacter(cfg.model, false, cfg.tint);
     c.root.scale.setScalar(CHAR_SCALE * cfg.scale);
-    attachWeapon(c, cfg.weapon === 'gun' ? 'blaster-i' : cfg.weapon);
+    if (cfg.weapon) attachWeapon(c, cfg.weapon === 'gun' ? 'blaster-i' : cfg.weapon);
+    if (cfg.gear) attachGear(c, cfg.gear);
     G.scene.add(c.root);
     e = { type, cfg, c, r: CFG.enemyRadius * cfg.scale };
     if (cfg.reach) { e.fan = fanMesh(cfg.reach + e.r + CFG.player.radius); e.fan.scale.setScalar(1 / (CHAR_SCALE * cfg.scale)); c.root.add(e.fan); }
     enemies.push(e);
   }
   Object.assign(e, {
-    id: ++enemyId, alive: true, dying: 0, x, z, spdMul: mul.speed || 1, hp: cfg.hp * mul.hp, maxHp: cfg.hp * mul.hp, dmg: cfg.dmg * mul.dmg,
+    id: ++enemyId, alive: true, dying: 0, x, z, y: 0, spdMul: Math.min(mul.speed || 1, cfg.spdCap / cfg.speed), tempo: mul.tempo || 1, fast: mul.fast || 1, buffT: 0, burst: 0, jumpCd: rand(1, 3), dashD: 0, hp: cfg.hp * mul.hp, maxHp: cfg.hp * mul.hp, dmg: cfg.dmg * mul.dmg,
     state: 'chase', st: 0, atkCd: rand(0.3, 1), flash: 0, barT: 0, burnT: 0, burnDps: 0, burnTick: 0, partT: 0,
     lockDir: null, strafe: Math.random() < 0.5 ? 1 : -1, animSkip: 0, rootT: 0, stunT: 0, slowT: 0, face: Math.atan2(-x + player.x, -z + player.z),
   });
   e.c.root.visible = true; e.c.root.scale.setScalar(CHAR_SCALE * cfg.scale);
   e.c.cur = ''; for (const a of Object.values(e.c.actions)) a.stop();
-  playAnim(e.c, type === 'rusher' ? 'sprint' : 'walk');
+  playAnim(e.c, moveAnim(e)); e.lungeD = 0; e.crashed = 0;
   setEmissive(e.c, 0, 0, 0);
   if (e.fan) e.fan.visible = false;
   e.c.root.position.set(x, 0, z);
@@ -1280,6 +1327,7 @@ function spawnEnemy(type, x, z, mul) {
 function damageEnemy(e, dmg, isBurn, opts = {}) {
   if (!e.alive || e.dying) return;
   const F = CFG.fx;
+  if (e.crashed > 0) dmg *= e.cfg.crashDmgMul;   // 벽에 박아 기절한 돌진병은 더 아픔
   const crit = !isBurn && !opts.noCrit && Math.random() < F.critChance;
   if (crit) dmg *= F.critMul;
   e.hp -= dmg;
@@ -1297,13 +1345,14 @@ function damageEnemy(e, dmg, isBurn, opts = {}) {
 function burn(e, lvl) { burnFor(e, CFG.burn.time, CFG.burn.dpsPerLevel * lvl * G.run.abilMul); }
 function burnFor(e, time, dps) { const on = e.burnT > 0; e.burnT = Math.max(e.burnT, time); e.burnDps = on ? Math.max(e.burnDps, dps) : dps; if (e.burnTick <= 0) e.burnTick = 1; }
 
-function killEnemy(e) {
+function killEnemy(e, self = false) {   // self: 폭탄병이 스스로 터짐 → 처치·보상 없음
   const run = G.run;
   e.dying = CFG.fx.deathTime + 0.25;
   e.state = 'dead';
   if (e.fan) e.fan.visible = false;
   playAnim(e.c, 'die', 0.05, true, 1);
   setEmissive(e.c, 0, 0, 0);
+  if (self) return;
   run.kills++;
   for (let i = 0; i < CFG.fx.debris; i++) spawnPart(e.x, 0.6, e.z, i % 2 ? ENEMY_COL[e.type] : 0xffffff, 1);
   // 연기 퐁
@@ -1314,12 +1363,47 @@ function killEnemy(e) {
   const coins = e.cfg.coins * (run.t >= CFG.reward.coinDoubleAfter ? 2 : 1);
   for (let i = 0; i < coins; i++) spawnPickup('coin', e.x, e.z, true);
   if (e.type === 'brute') { hitstop(); shake(0.12, 0.7); }
+  if (e.cfg.blastR) addBlast(e, e.cfg.deathFuse);
+  if (e.cfg.split) for (let i = 0; i < e.cfg.split; i++) { const a = i / e.cfg.split * Math.PI * 2 + e.face; run.spawnQ.push({ type: 'mini', x: e.x + Math.sin(a) * 0.7, z: e.z + Math.cos(a) * 0.7 }); }
+  if (e.cfg.heart) spawnPickup('heart', e.x, e.z, true);
   if (run.abil.vamp) { run.hp = Math.min(run.maxHp, run.hp + 2 * run.abil.vamp * run.abilMul); }
   G.hooks.hud();
 }
 
-const ENEMY_COL = { blade: 0x5fbf6a, gunner: 0xa9a9c9, rusher: 0x9a5cff, brute: 0x8b6b9a };
+const ENEMY_COL = { blade: 0x5fbf6a, gunner: 0xa9a9c9, rusher: 0x9a5cff, brute: 0x8b6b9a, bomber: 0xff8a3c, charger: 0xff6a5c, mortar: 0x9a7bff, splitter: 0xff7ac6, mini: 0xff9ad5, drummer: 0x4aa8ff };
 
+// ------------------------------------------------------------
+// 위험 지대: 바닥에 원이 보이고 t초 뒤 터짐 (폭탄병·포격병·덩치 점프)
+// ------------------------------------------------------------
+const hazards = [];
+function addHazard(h) { if (hazards.length < 40) { h.max = h.t; hazards.push(h); } }
+function addBlast(e, fuse) { addHazard({ kind: 'blast', x: e.x, z: e.z, r: e.cfg.blastR, t: fuse, dmg: e.dmg, foeDmg: e.cfg.foeDmg * e.maxHp / e.cfg.hp }); }
+function updateHazards(dt) {
+  for (let i = hazards.length - 1; i >= 0; i--) {
+    const h = hazards[i];
+    h.t -= dt;
+    if (h.kind === 'slam') {   // 덩치가 뛰는 도중 쓰러지거나 묶이면 내려찍기도 취소
+      if (!h.landed) { if (h.src.slam !== h || h.src.state !== 'jump' || !h.src.alive) hazards.splice(i, 1); continue; }
+    } else if (h.t > 0) continue;
+    hazards.splice(i, 1);
+    if (Math.hypot(player.x - h.x, player.z - h.z) < h.r + CFG.player.radius * 0.5) hurtPlayer(h.dmg, h.x, h.z);
+    if (h.foeDmg) for (const e of enemies) {   // 폭탄병 폭발은 적도 다침 → 연쇄 폭발
+      if (e.alive && !e.dying && Math.hypot(e.x - h.x, e.z - h.z) - e.r < h.r) damageEnemy(e, h.foeDmg, false, { noCrit: true, quietSfx: true });
+    }
+    if (h.kind === 'slam') { shockwave(h.x, h.z, h.r, 0.3, 0xfff2c0); for (let k = 0; k < 8; k++) dust(h.x + Math.sin(k) * h.r * 0.7, h.z + Math.cos(k) * h.r * 0.7, 1); shake(0.15, 1); sfx('hammer'); }
+    else explosion(h.x, h.z, h.r, h.kind === 'shell' ? 0.5 : 0.8);
+    if (hazards.length < i) i = hazards.length;   // 부활 깃털이 모두 지웠을 때
+  }
+}
+// t초 뒤 플레이어가 있을 곳
+function predict(sec) { return { x: clamp(player.x + player.vx * sec, -HALF + 1, HALF - 1), z: clamp(player.z + player.vz * sec, -HALF + 1, HALF - 1) }; }
+
+function moveAnim(e) { return e.cfg.speed >= 3 ? 'sprint' : 'walk'; }
+function startWindup(e, time, ux, uz, snd) {
+  e.state = 'windup'; e.st = time; e.lockDir = { x: ux, z: uz }; e.face = Math.atan2(ux, uz);
+  if (e.cfg.reach) playAnim(e.c, 'attack-melee-right', 0.05, true, 0.3 / time); else playAnim(e.c, 'idle', 0.1);
+  sfx(snd);
+}
 function updateEnemies(dt) {
   const run = G.run;
   const px = player.x, pz = player.z, pr = CFG.player.radius;
@@ -1338,56 +1422,117 @@ function updateEnemies(dt) {
     const dx = px - e.x, dz = pz - e.z, dist = Math.hypot(dx, dz) || 0.001;
     const ux = dx / dist, uz = dz / dist;
     const edge = dist - e.r - pr;
-    e.atkCd -= dt;
+    const buffed = e.buffT > 0;
+    e.atkCd -= dt; e.jumpCd -= dt;
     let mvx = 0, mvz = 0, spd = cfg.speed * e.spdMul;
+    if (buffed) { e.buffT -= dt; spd *= CFG.enemies.drummer.auraSpeed; if (Math.random() < dt * 3) spawnPart(e.x, 1.6 * cfg.scale, e.z, 0x4aa8ff, 0.45, true); }
     if (e.slowT > 0) { e.slowT -= dt; spd *= 1 - CFG.skills.whirl.slow; }
-    const held = e.rootT > 0 || e.stunT > 0;   // 덫에 묶임 / 망치 기절
+    const held = e.rootT > 0 || e.stunT > 0;   // 덫에 묶임 / 기절
     if (e.rootT > 0) e.rootT -= dt;
     if (e.stunT > 0) { e.stunT -= dt; if (Math.random() < dt * 6) spawnPart(e.x + rand(-0.3, 0.3), 1.7 * cfg.scale, e.z + rand(-0.3, 0.3), 0xffe14a, 0.45, true); }
-    if (held) { if (c.cur !== 'idle') playAnim(c, 'idle', 0.1); e.atkCd = Math.max(e.atkCd, 0.3); }
+    if (e.crashed > 0) e.crashed -= dt;
+    if (e.state !== 'jump') e.y = 0;
+    const windup = cfg.windup ? Math.max(Math.min(cfg.windup, CFG.diff.windupMin), cfg.windup * e.tempo) : 0;
+    const keeps = !!cfg.keepMax;   // 거리를 두는 적(총잡이·포격병·북치기)
+    if (held && e.state !== 'jump') { if (c.cur !== 'idle') playAnim(c, 'idle', 0.1); e.atkCd = Math.max(e.atkCd, 0.3); }
     else if (e.state === 'chase') {
-      if (e.type === 'gunner') {
+      if (keeps) {
         if (dist > cfg.keepMax) { mvx = ux; mvz = uz; }
         else if (dist < cfg.keepMin) { mvx = -ux; mvz = -uz; }
         else { mvx = -uz * e.strafe * 0.5; mvz = ux * e.strafe * 0.5; }
-        if (e.atkCd <= 0 && dist < cfg.keepMax + 3) {
-          e.state = 'windup'; e.st = cfg.windup; e.lockDir = { x: ux, z: uz }; e.face = Math.atan2(ux, uz);
+        if (e.type === 'drummer') {
+          if (e.atkCd <= 0) {   // 둥! 주변 적을 빠르게
+            e.atkCd = cfg.cooldown;
+            for (const o of enemies) if (o !== e && o.alive && !o.dying && Math.hypot(o.x - e.x, o.z - e.z) < cfg.auraR) o.buffT = cfg.cooldown + 0.3;
+            if (dist < 14) sfx('drum');
+          }
+        } else if (e.atkCd <= 0 && dist < cfg.keepMax + 3) {
+          let ax = ux, az = uz;
+          if (cfg.leadFrom && run.t >= cfg.leadFrom) {   // 갈 곳을 예측해 조준
+            const p = predict((dist / (cfg.bulletSpeed * e.fast) + windup) * cfg.lead), l = Math.hypot(p.x - e.x, p.z - e.z) || 1;
+            ax = (p.x - e.x) / l; az = (p.z - e.z) / l;
+          }
+          e.state = 'windup'; e.st = windup; e.lockDir = { x: ax, z: az }; e.face = Math.atan2(ax, az);
           playAnim(c, 'holding-right', 0.1);
         }
       } else {
         mvx = ux; mvz = uz;
-        if (edge <= cfg.reach && e.atkCd <= 0) {
-          e.state = 'windup'; e.st = cfg.windup; e.lockDir = { x: ux, z: uz }; e.face = Math.atan2(ux, uz);
-          playAnim(c, 'attack-melee-right', 0.05, true, 0.3 / cfg.windup);
-          if (e.fan) e.fan.visible = true;
-          sfx('warn');
+        if (cfg.dashLen) {
+          if (dist < cfg.dashFrom && e.atkCd <= 0 && !lineBlocked(e.x, e.z, px, pz)) startWindup(e, windup, ux, uz, 'warn2');
+        } else if (cfg.fuseAt) {
+          if (edge <= cfg.fuseAt) { startWindup(e, windup, ux, uz, 'fuse'); }
+        } else if (cfg.jumpFrom && run.t >= cfg.jumpFrom && e.jumpCd <= 0 && dist > cfg.jumpMin && dist < cfg.jumpMax) {
+          // 덩치 점프: 지금 갈 방향으로 살짝 앞을 노려 내려찍음
+          const p = predict(0.35), to = { x: p.x, z: p.z };
+          e.state = 'jump'; e.st = 0; e.jumpCd = cfg.jumpCd * e.tempo; e.from = { x: e.x, z: e.z }; e.to = to; e.face = Math.atan2(to.x - e.x, to.z - e.z);
+          playAnim(c, 'attack-melee-right', 0.05, true, 0.45 / cfg.jumpTime); sfx('jump'); dust(e.x, e.z, 5);
+          e.slam = { kind: 'slam', src: e, x: to.x, z: to.z, r: cfg.jumpR, t: cfg.jumpTime, dmg: e.dmg };
+          addHazard(e.slam);
+        } else {
+          const lunge = cfg.lungeFrom && run.t >= cfg.lungeFrom ? cfg.lunge : 0;
+          if (edge <= cfg.reach + lunge * 0.8 && e.atkCd <= 0) {
+            e.lungeD = lunge;
+            startWindup(e, windup, ux, uz, 'warn');
+            if (e.fan) { const full = cfg.reach + e.r + pr; e.fan.scale.setScalar((full + lunge) / full / (CHAR_SCALE * cfg.scale)); e.fan.visible = true; }
+          }
         }
       }
-      if (mvx || mvz) {
+      if (e.state === 'chase' && (mvx || mvz)) {
         // 앞에 지형지물이 있으면 옆으로 돌아감
         const st = steer(e, mvx, mvz);
         e.x += st.x * spd * dt; e.z += st.z * spd * dt;
-        e.face = turnTo(e.face, Math.atan2(e.type === 'gunner' ? ux : st.x, e.type === 'gunner' ? uz : st.z), dt * 10);
+        e.face = turnTo(e.face, Math.atan2(keeps ? ux : st.x, keeps ? uz : st.z), dt * 10);
       }
-      if (c.cur !== 'walk' && c.cur !== 'sprint' && e.state === 'chase' && (e.oneT = (e.oneT || 0) - dt) <= 0) playAnim(c, e.type === 'rusher' ? 'sprint' : 'walk');
+      if (c.cur !== 'walk' && c.cur !== 'sprint' && e.state === 'chase' && (e.oneT = (e.oneT || 0) - dt) <= 0) playAnim(c, moveAnim(e));
     } else if (e.state === 'windup') {
       e.st -= dt;
       const blink = Math.floor(e.st * 16) % 2 === 0;
       setEmissive(c, blink ? 0.9 : 0.3, 0, 0);
-      if (e.type === 'gunner' && blink && e.st > 0) { /* 조준선은 아래에서 그림 */ }
       if (e.st <= 0) {
         setEmissive(c, 0, 0, 0);
         if (e.fan) e.fan.visible = false;
+        e.state = 'chase'; e.atkCd = cfg.cooldown * e.tempo; e.oneT = 0.35;
         if (e.type === 'gunner') {
           fireEnemy(e);
           playAnim(c, 'holding-right-shoot', 0.05, true);
+          if (run.t >= cfg.burstFrom) { e.state = 'burst'; e.burst = cfg.burst - 1; e.st = cfg.burstGap; }
+        } else if (cfg.shells) {
+          // 포격: 지금 자리 → 갈 자리 → 그 옆
+          for (let k = 0; k < cfg.shells; k++) {
+            const p = predict(k * 0.55), off = k === 2 ? rand(-2, 2) : 0;
+            addHazard({ kind: 'shell', x: clamp(p.x + off, -HALF + 1, HALF - 1), z: clamp(p.z - off, -HALF + 1, HALF - 1), r: cfg.shellR, t: cfg.shellDelay + k * 0.22, dmg: e.dmg, sx: e.x, sz: e.z });
+          }
+          playAnim(c, 'holding-right-shoot', 0.05, true); sfx('mortar');
+        } else if (cfg.dashLen) {
+          e.state = 'dash'; e.dashD = cfg.dashLen; e.hitP = false;
+          playAnim(c, 'sprint', 0.05, false, 2.2); sfx('dash');
+        } else if (cfg.fuseAt) {
+          killEnemy(e, true); addBlast(e, 0.01); continue;   // 스스로 터짐(처치로 치지 않음)
         } else {
-          // 베기: 예고한 방향 앞쪽, 범위 안이면 맞음
+          // 베기: 예고한 방향 앞쪽, 범위 안이면 맞음 (뛰어들며 베기는 그만큼 멀리)
           let da = Math.atan2(dx, dz) - Math.atan2(e.lockDir.x, e.lockDir.z); da = Math.atan2(Math.sin(da), Math.cos(da));
-          if (edge <= cfg.reach + 0.15 && Math.abs(da) < 1.0 && !lineBlocked(e.x, e.z, px, pz)) hurtPlayer(e.dmg, e.x, e.z);
+          if (edge <= cfg.reach + e.lungeD + 0.15 && Math.abs(da) < 1.0 && !lineBlocked(e.x, e.z, px, pz)) hurtPlayer(e.dmg, e.x, e.z);
+          if (e.lungeD) { const l = Math.max(0, Math.min(e.lungeD, edge)); e.x += e.lockDir.x * l; e.z += e.lockDir.z * l; pushOut(e, e.r); dust(e.x, e.z, 2); }
         }
-        e.state = 'chase'; e.atkCd = cfg.cooldown; e.oneT = 0.35;
       }
+    } else if (e.state === 'burst') {      // 총잡이 3연발
+      e.st -= dt;
+      if (e.st <= 0) { fireEnemy(e); playAnim(c, 'holding-right-shoot', 0.05, true); e.st = cfg.burstGap; if (--e.burst <= 0) { e.state = 'chase'; e.oneT = 0.35; } }
+    } else if (e.state === 'dash') {       // 돌진: 예고한 길로 똑바로. 부딪치면 기절
+      const v = Math.min(e.dashD, cfg.dashSpeed * dt);
+      e.x += e.lockDir.x * v; e.z += e.lockDir.z * v; e.dashD -= v;
+      if (Math.random() < dt * 25) dust(e.x, e.z, 1);
+      if (!e.hitP && Math.hypot(px - e.x, pz - e.z) < e.r + pr + 0.25) { e.hitP = true; hurtPlayer(e.dmg, e.x, e.z); }
+      const lim = HALF - e.r - 0.1, fence = Math.abs(e.x) > lim || Math.abs(e.z) > lim;
+      if (pushOut(e, e.r) || fence) {
+        e.state = 'chase'; e.stunT = e.crashed = cfg.crashStun; e.atkCd = cfg.cooldown * e.tempo;
+        shake(0.12, 0.8); sfx('hammer'); dust(e.x, e.z, 6); shockwave(e.x, e.z, 1.2, 0.2, 0xffe14a);
+      } else if (e.dashD <= 0) { e.state = 'chase'; e.atkCd = cfg.cooldown * e.tempo; playAnim(c, moveAnim(e)); }
+    } else if (e.state === 'jump') {
+      e.st += dt;
+      const k = Math.min(1, e.st / cfg.jumpTime);
+      e.x = e.from.x + (e.to.x - e.from.x) * k; e.z = e.from.z + (e.to.z - e.from.z) * k; e.y = Math.sin(Math.PI * k) * 3.2;
+      if (k >= 1) { e.slam.landed = true; e.y = 0; e.state = 'chase'; e.atkCd = cfg.cooldown * e.tempo; e.oneT = 0.2; pushOut(e, e.r); }
     }
     // 효과: 맞은 깜빡임, 화상
     if (e.flash > 0) { e.flash -= dt; if (e.state !== 'windup') { const v = e.flash > 0 ? 0.9 * flashK() : 0; setEmissive(c, v, v, v); } }
@@ -1400,9 +1545,9 @@ function updateEnemies(dt) {
   }
   // 적끼리 겹치지 않게 살짝 밀기
   for (let i = 0; i < enemies.length; i++) {
-    const a = enemies[i]; if (!a.alive || a.dying) continue;
+    const a = enemies[i]; if (!a.alive || a.dying || a.state === 'jump') continue;
     for (let j = i + 1; j < enemies.length; j++) {
-      const b = enemies[j]; if (!b.alive || b.dying) continue;
+      const b = enemies[j]; if (!b.alive || b.dying || b.state === 'jump') continue;
       const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz), min = a.r + b.r;
       if (d < min && d > 1e-4) {
         const k = (min - d) / d * 0.5;
@@ -1415,9 +1560,11 @@ function updateEnemies(dt) {
     if (!e.alive || e.dying) continue;
     // 플레이어와 겹치지 않게
     const dx = e.x - player.x, dz = e.z - player.z, d = Math.hypot(dx, dz), min = e.r + CFG.player.radius;
-    if (d < min && d > 1e-4) { e.x += dx / d * (min - d); e.z += dz / d * (min - d); }
-    pushOut(e, e.r);
-    e.c.root.position.set(e.x, 0, e.z);
+    if (e.state !== 'jump') {
+      if (d < min && d > 1e-4) { e.x += dx / d * (min - d); e.z += dz / d * (min - d); }
+      pushOut(e, e.r);
+    }
+    e.c.root.position.set(e.x, e.y, e.z);
     e.c.root.rotation.y = e.face;
     const far = d > 13;
     e.animAcc = (e.animAcc || 0) + dt;
@@ -1449,15 +1596,30 @@ function steer(e, dx, dz) {
 // ------------------------------------------------------------
 function diffMul(t) {
   const D = CFG.diff;
-  const n = Math.floor(t / D.step) + (t >= D.lateFrom ? (Math.floor((t - D.lateFrom) / D.step) + 1) * D.lateExtra : 0);
-  return { n, interval: Math.max(D.minInterval, D.startInterval * D.intervalMul ** n), hp: D.hpMul ** n, dmg: D.dmgMul ** n, speed: Math.min(D.speedMax, 1 + D.speedPer * n) };
+  const s = Math.floor(t / D.step), early = Math.min(s, D.mulUntil), late = s - early;   // 30초 단계: 4분까지 / 그 뒤
+  const n = s + (t >= D.lateFrom ? (Math.floor((t - D.lateFrom) / D.step) + 1) * D.lateExtra : 0);
+  const rage = t >= D.rageFrom ? Math.floor((t - D.rageFrom) / D.step) + 1 : 0;
+  const k = clamp((t - D.tempoFrom) / (D.tempoTo - D.tempoFrom), 0, 1);
+  return {
+    n, interval: Math.max(D.minInterval, D.startInterval * D.intervalMul ** n),
+    hp: D.hpMul ** early * D.hpLate ** late * D.rageHp ** rage, dmg: D.dmgMul ** early * D.dmgLate ** late * D.rageDmg ** rage,
+    pack: t < D.packFrom ? 1 : Math.min(D.packMax, 2 + Math.floor((t - D.packFrom) / D.packEvery)),
+    speed: Math.min(D.speedMax, 1 + D.speedPer * early + D.speedLate * late),
+    tempo: 1 - (1 - D.tempoMin) * k, fast: 1 + (D.bulletFast - 1) * k,
+  };
 }
-function pickType(t) {
-  let row = CFG.spawnTable[0];
-  for (const r of CFG.spawnTable) if (t >= r.t) row = r;
-  const tot = Object.values(row.w).reduce((a, b) => a + b, 0);
-  let x = Math.random() * tot;
-  for (const [k, v] of Object.entries(row.w)) { x -= v; if (x <= 0) return k; }
+// 지금 나와도 되는 적인가: 종류마다 동시에 나올 수 있는 수(cap)가 있음
+const firstSeen = {};
+for (const r of CFG.spawnTable) for (const k in r.w) firstSeen[k] ??= r.t;
+function underCap(type, t) {
+  const c = CFG.enemies[type];
+  return !c.cap || countType(type) < Math.floor(c.cap + Math.max(0, t - firstSeen[type]) / 60 * (c.capPerMin || 0));
+}
+function pickType(t, w = null) {
+  if (!w) { let row = CFG.spawnTable[0]; for (const r of CFG.spawnTable) if (t >= r.t) row = r; w = row.w; }
+  const list = Object.entries(w).filter(([k]) => underCap(k, t));
+  let x = Math.random() * list.reduce((a, b) => a + b[1], 0);
+  for (const [k, v] of list) { x -= v; if (x <= 0) return k; }
   return 'blade';
 }
 function spawnPoint(angle = null, spreadA = Math.PI) {
@@ -1477,21 +1639,27 @@ function updateSpawner(dt) {
   run.spawnT -= dt;
   if (run.spawnT <= 0) {
     run.spawnT += m.interval;
-    if (aliveEnemies() < CFG.diff.maxEnemies) {
+    for (let i = 0; i < m.pack && aliveEnemies() < CFG.diff.maxEnemies; i++) {
       const p = spawnPoint();
       if (p) spawnEnemy(pickType(run.t), p.x, p.z, m);
     }
   }
+  // 분열병이 남긴 꼬마들
+  while (run.spawnQ.length) { const q = run.spawnQ.pop(); if (aliveEnemies() < CFG.diff.maxEnemies + 8) { const p = { x: q.x, z: q.z }; pushOut(p, 0.3); spawnEnemy(q.type, p.x, p.z, m); } }
   if (run.t >= run.hordeT) {
     run.hordeT += CFG.diff.hordeEvery;
+    // 무리 종류: 바로 전과 다른 것 중에서 무작위
+    const H = pick(CFG.hordes.filter(h => run.t >= h.from && (h.id !== run.lastHorde || run.t < CFG.hordes[1].from)));
+    run.lastHorde = H.id;
     const grow = Math.floor((run.t - CFG.diff.hordeFrom) / 60) * CFG.diff.hordeGrowPerMin;
-    const n = Math.min(CFG.diff.hordeCap, Math.round(rand(CFG.diff.hordeMin, CFG.diff.hordeMax)) + grow);
+    const n = Math.round(Math.min(CFG.diff.hordeCap, Math.round(rand(CFG.diff.hordeMin, CFG.diff.hordeMax)) + grow) * H.n);
     const a = Math.random() * Math.PI * 2;
     for (let i = 0; i < n && aliveEnemies() < CFG.diff.maxEnemies; i++) {
-      const p = spawnPoint(a, 0.35);
-      if (p) spawnEnemy(pickType(run.t), p.x, p.z, m);
+      const p = H.around ? spawnPoint(a + i / n * Math.PI * 2, 0.2) : spawnPoint(a, 0.35);
+      if (p) spawnEnemy(H.w ? pick(Object.keys(H.w)) : pickType(run.t), p.x, p.z, m);
     }
-    G.hooks.toast(t('horde'));
+    if (!(run.toastHold > run.t)) G.hooks.toast(t(H.id));   // 새 적 안내가 떠 있으면 그대로 둠
+    sfx('horde');
   }
 }
 
@@ -1506,7 +1674,7 @@ function spawnBullet(b) {
 }
 function fireEnemy(e) {
   if (ebullets.length >= CFG.diff.maxEnemyBullets) return;
-  const s = e.cfg.bulletSpeed;
+  const s = e.cfg.bulletSpeed * e.fast;
   ebullets.push({ x: e.x + e.lockDir.x * 0.6, z: e.z + e.lockDir.z * 0.6, vx: e.lockDir.x * s, vz: e.lockDir.z * s, life: 16 / s, dmg: e.dmg });
   sfx('eshot');
 }
@@ -1573,6 +1741,7 @@ function spawnPickup(kind, x, z, burst = false) {
 function collect(p) {
   const run = G.run;
   if (p.kind === 'coin') { run.coins++; sfx('coin'); }
+  else if (p.kind === 'heart') { const h = Math.round(run.maxHp * CFG.heart.heal); run.hp = Math.min(run.maxHp, run.hp + h); spawnDmgNum(player.x, 1.7, player.z, '+' + h, '#7dff8a'); sfx('heal'); }
   else {
     run.xp += run.xpMul; sfx('pickup');
     while (run.xp >= CFG.level.need(run.level + run.pendingLv)) { run.xp -= CFG.level.need(run.level + run.pendingLv); run.pendingLv++; }
@@ -1727,13 +1896,14 @@ function writeInstances(time) {
   for (const b of ebullets) { _m.compose(_p.set(b.x, 0.7, b.z), _q.identity(), _s.setScalar(1)); P.ebullet.setMatrixAt(n++, _m); }
   P.ebullet.count = n; P.ebullet.instanceMatrix.needsUpdate = true;
   // 구슬·코인
-  let no = 0, nc = 0;
+  let no = 0, nc = 0, nh = 0;
   for (const p of pickups) {
     const bob = p.vy === 0 ? Math.sin(time * 4 + p.x) * 0.08 : 0;
     _q.setFromAxisAngle(UP, time * 3 + p.z);
     _m.compose(_p.set(p.x, p.y + bob, p.z), _q, _s.setScalar(1));
-    if (p.kind === 'orb') P.orb.setMatrixAt(no++, _m); else P.coin.setMatrixAt(nc++, _m);
+    if (p.kind === 'orb') P.orb.setMatrixAt(no++, _m); else if (p.kind === 'heart') { if (nh < 20) P.heart.setMatrixAt(nh++, _m); } else P.coin.setMatrixAt(nc++, _m);
   }
+  P.heart.count = nh; P.heart.instanceMatrix.needsUpdate = true;
   P.orb.count = no; P.coin.count = nc; P.orb.instanceMatrix.needsUpdate = P.coin.instanceMatrix.needsUpdate = true;
   // 파편
   n = 0; let np = 0;
@@ -1752,6 +1922,31 @@ function writeInstances(time) {
   }
   P.part.count = n; P.part.instanceMatrix.needsUpdate = true; if (P.part.instanceColor) P.part.instanceColor.needsUpdate = true;
   P.puff.count = np; P.puff.instanceMatrix.needsUpdate = true; if (P.puff.instanceColor) P.puff.instanceColor.needsUpdate = true;
+  // 위험 지대: 테두리 + 터질 때까지 차오르는 원, 날아가는 포탄
+  n = 0; let ns = 0;
+  for (const h of hazards) {
+    const k = 1 - Math.max(0, h.t) / h.max;
+    _m.compose(_p.set(h.x, 0.045, h.z), _q.identity(), _s.set(h.r, 1, h.r)); P.hzRing.setMatrixAt(n, _m);
+    _m.compose(_p.set(h.x, 0.04, h.z), _q, _s.set(h.r * k, 1, h.r * k)); P.hzFill.setMatrixAt(n++, _m);
+    if (h.kind === 'shell') { _m.compose(_p.set(h.sx + (h.x - h.sx) * k, 1 + Math.sin(Math.PI * k) * 5 - k * 0.8, h.sz + (h.z - h.sz) * k), _q, _s.setScalar(1)); P.shell.setMatrixAt(ns++, _m); }
+  }
+  P.shell.count = ns;
+  // 돌진 길, 폭탄병 폭발 범위(심지가 타는 동안), 북치기 영향 범위
+  let nl = 0, na = 0;
+  for (const e of enemies) {
+    if (!e.alive || e.dying) continue;
+    if (e.cfg.dashLen && e.state === 'windup' && nl < 20) {
+      _m.compose(_p.set(e.x, 0.04, e.z), _q.setFromAxisAngle(UP, Math.atan2(e.lockDir.x, e.lockDir.z)), _s.set(e.r * 2 + 0.5, 1, e.cfg.dashLen)); P.lane.setMatrixAt(nl++, _m);
+    } else if (e.cfg.fuseAt && e.state === 'windup' && n < 40) {
+      const k = 1 - Math.max(0, e.st) / e.cfg.windup;
+      _m.compose(_p.set(e.x, 0.045, e.z), _q.identity(), _s.set(e.cfg.blastR, 1, e.cfg.blastR)); P.hzRing.setMatrixAt(n, _m);
+      _m.compose(_p.set(e.x, 0.04, e.z), _q, _s.set(e.cfg.blastR * k, 1, e.cfg.blastR * k)); P.hzFill.setMatrixAt(n++, _m);
+    } else if (e.type === 'drummer' && na < 8) {
+      const s = e.cfg.auraR * (0.94 + 0.06 * Math.sin(time * 8)); _m.compose(_p.set(e.x, 0.04, e.z), _q.identity(), _s.set(s, 1, s)); P.aura.setMatrixAt(na++, _m);
+    }
+  }
+  P.hzRing.count = P.hzFill.count = n; P.lane.count = nl; P.aura.count = na;
+  for (const k of ['hzRing', 'hzFill', 'shell', 'lane', 'aura']) P[k].instanceMatrix.needsUpdate = true;
   // 총잡이 조준선
   n = 0;
   for (const e of enemies) {
@@ -1767,7 +1962,7 @@ function writeInstances(time) {
   const right = _p.set(1, 0, 0).applyQuaternion(camQ).clone();
   for (const e of enemies) {
     if (!e.alive || e.dying || G.opt.hpBars === 'none' || (e.barT <= 0 && !(G.opt.hpBars === 'always' && e.hp < e.maxHp))) continue;
-    const y = 1.55 * e.cfg.scale + 0.15, ratio = clamp(e.hp / e.maxHp, 0, 1);
+    const y = 1.55 * e.cfg.scale + 0.15 + e.y + (e.cfg.gear === 'bomb' ? 0.6 : 0), ratio = clamp(e.hp / e.maxHp, 0, 1);
     _m.compose(_p.set(e.x, y, e.z), camQ, _s.set(1, 1, 1)); P.barBg.setMatrixAt(n, _m);
     _m.compose(_p.set(e.x + right.x * (ratio - 1) * 0.45, y + right.y * (ratio - 1) * 0.45, e.z + right.z * (ratio - 1) * 0.45), camQ, _s.set(ratio, 0.8, 1)); P.barFg.setMatrixAt(n, _m);
     n++;
@@ -1833,7 +2028,7 @@ export function stepGame(dt, input) {
     run.deadT -= dt;
   }
   updateEnemies(dt);
-  if (!run.over) { updateBullets(dt); updatePickups(dt); updateSkills(dt); }
+  if (!run.over) { updateBullets(dt); updateHazards(dt); updatePickups(dt); updateSkills(dt); }
   updateFx(dt);
   if (run.shake > 0) run.shake -= dt;
   if (run.grace > 0) run.grace -= dt;
@@ -1917,16 +2112,15 @@ export function applyCard(card) {
 // 성능 측정용: 적을 한 번에 채운다 (주소 뒤에 #stress)
 export function stressFill() {
   const m = diffMul(0);
-  const types = ['blade', 'gunner', 'rusher', 'brute'];
+  const types = Object.keys(CFG.enemies);
   for (let i = 0; aliveEnemies() < CFG.diff.maxEnemies && i < 200; i++) {
-    const p = spawnPoint(); if (p) spawnEnemy(types[i % 4], p.x, p.z, { hp: 1, dmg: 1 });
+    const p = spawnPoint(); if (p) spawnEnemy(types[i % types.length], p.x, p.z, { hp: 1, dmg: 1 });
   }
 }
 // 시험용: 플레이어 주변에 적을 바로 세운다 (콘솔에서 __game.spawnNear(8, 4))
-export function spawnNear(n = 8, r = 4) {
-  const types = ['blade', 'gunner', 'rusher', 'brute'];
+export function spawnNear(n = 8, r = 4, types = ['blade', 'gunner', 'rusher', 'brute']) {
   for (let i = 0; i < n; i++) {
     const a = i / n * Math.PI * 2, x = player.x + Math.sin(a) * r, z = player.z + Math.cos(a) * r;
-    if (!pointBlocked(x, z, 0.6)) spawnEnemy(types[i % 4], x, z, { hp: 1, dmg: 1 });
+    if (!pointBlocked(x, z, 0.6)) spawnEnemy(types[i % types.length], x, z, { hp: 1, dmg: 1 });
   }
 }
