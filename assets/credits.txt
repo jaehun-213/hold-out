@@ -4,6 +4,7 @@
   character-male-f(모험가), character-female-c(사냥꾼), character-soldier(숲지기), character-knight(기사),
   character-female-b(마법사), character-worker(기계공),
   character-zombie(칼잡이), character-robot(총잡이), character-alien(돌격병), character-male-g(덩치), weapon-sword
+  폭탄병·돌진병·포격병·분열병·꼬마·북치기는 위 적 모델에 색과 코드로 만든 장식(폭탄·뿔·포신·북)을 붙임
 - Kenney Blaster Kit (CC0)  https://kenney.nl/assets/blaster-kit
   blaster-k(권총), blaster-p(기관총), blaster-l(산탄총), blaster-b(화염방사기), blaster-i(총잡이 총)
 - Kenney Nature Kit (CC0)  https://kenney.nl/assets/nature-kit

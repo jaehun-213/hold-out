@@ -84,6 +84,15 @@ const SOUNDS = {
   hurt:   (t) => (tone(t, { type: 'sawtooth', f0: 170, f1: 70, dur: 0.15, vol: 0.25 }), thump(t, 80, 0.12, 0.45)),   // 윽
   death:  (t) => tone(t, { type: 'sawtooth', f0: 400, f1: 60, dur: 0.9, vol: 0.25 }),                  // 뿌우
   warn:   (t) => tone(t, { type: 'sine', f0: 700, f1: 600, dur: 0.06, vol: 0.06 }),
+  // 후반 적(v9): 심지, 돌진 예고·돌진, 덩치 점프, 포격, 북, 무리, 하트
+  fuse:   (t) => (noise(t, { dur: 0.35, vol: 0.16, f: 5000, q: 0.8, type: 'highpass' }), tone(t, { type: 'square', f0: 900, f1: 1500, dur: 0.3, vol: 0.05 })),
+  warn2:  (t) => tone(t, { type: 'sawtooth', f0: 160, f1: 260, dur: 0.22, vol: 0.12 }),
+  dash:   (t) => (noise(t, { dur: 0.3, vol: 0.28, f: 500, q: 0.7 }), thump(t, 120, 0.12, 0.35)),
+  jump:   (t) => tone(t, { type: 'triangle', f0: 150, f1: 420, dur: 0.25, vol: 0.2 }),
+  mortar: (t) => (thump(t, 130, 0.1, 0.4), tone(t, { type: 'sine', f0: 500, f1: 1100, dur: 0.3, vol: 0.07 })),
+  drum:   (t) => (thump(t, 120, 0.12, 0.35), thump(t + 0.14, 150, 0.09, 0.25)),
+  horde:  (t) => (tone(t, { type: 'sawtooth', f0: 196, dur: 0.22, vol: 0.1 }), tone(t + 0.2, { type: 'sawtooth', f0: 262, dur: 0.35, vol: 0.12 })),
+  heal:   (t) => [659, 988].forEach((f, i) => tone(t + i * 0.08, { type: 'sine', f0: f, dur: 0.16, vol: 0.2 })),
   whoosh: (t) => noise(t, { dur: 0.14, vol: 0.22, f: 2600, q: 0.6, type: 'highpass' }),               // 슉
   click:  (t) => (tone(t, { type: 'sine', f0: 700, f1: 950, dur: 0.035, vol: 0.14 }), thump(t, 180, 0.04, 0.15)),
   start:  (t) => (thump(t, 120, 0.12, 0.4), [523, 784].forEach((f, i) => tone(t + i * 0.07, { type: 'square', f0: f, dur: 0.1, vol: 0.12 }))),

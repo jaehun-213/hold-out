@@ -24,6 +24,9 @@ export default {
   // 게임 화면
   kills: '처치 {n}', lv: 'Lv {n}', tutL: '왼쪽: 이동', tutR: '오른쪽: 조준', tutLh: '왼쪽: 조준', tutRh: '오른쪽: 이동',
   skillAria: '스킬: {s}', pause: '일시정지', resume: '계속하기', quit: '그만하기',
+  'foe.bomber': '폭탄병! 붙으면 터져요', 'foe.charger': '돌진병! 붉은 길에서 비켜요', 'foe.mortar': '포격병! 바닥 원을 피해요',
+  'foe.splitter': '분열병! 쓰러지면 셋으로 갈라져요', 'foe.drummer': '북치기! 적이 빨라져요, 먼저 잡아요',
+  hBomb: '폭탄병 떼가 달려온다!', hRing: '포위됐다! 빈틈을 뚫어요', hCharge: '돌진 부대가 온다!', hMini: '꼬마 떼가 몰려온다!',
   horde: '적 무리가 몰려온다!', revived: '부활 깃털! 다시 일어났다', autoLow: '기기에 맞춰 그래픽을 "{q}"(으)로 정했어요',
   fps: '{f} fps · 적 {n}',
   // 레벨업
